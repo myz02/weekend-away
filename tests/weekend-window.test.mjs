@@ -30,8 +30,8 @@ test('周五跨午夜抵达仍从周六白天计时，火车接驳取实际车�
 });
 
 test('最晚抵达包含边界，铁路筛选先于价格候选裁剪', () => {
-  const railOut = {...plan.outbound, departureTime: '07:00', fare: 100};
-  const train = {...plan.inbound, fare: 100};
+  const railOut = {...plan.outbound, depStationCode:'SZQ', arrStationCode:'GZQ', departureTime: '07:00', fare: 100};
+  const train = {...plan.inbound, depStationCode:'GZQ', arrStationCode:'SZQ', fare: 100};
   assert.equal(returnBefore(train, '19:30'), true);
   assert.equal(returnBefore(train, '19:29'), false);
   assert.equal(returnBefore({...train, nextDay: true}, '23:59'), false);

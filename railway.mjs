@@ -55,7 +55,11 @@ export function railPlans(outbound, inbound, {earliest, returnEarliest, latest})
   const going = outbound.filter(trip => trip.departureTime >= earliest);
   const returning = inbound.filter(trip => trip.departureTime >= returnEarliest &&
     !trip.nextDay && returnBefore(trip, latest));
-  const options = going.flatMap(out => returning.map(back => ({outbound:out, inbound:back,
+  // City searches can include distant stations. Pair actual stops before ranking fares.
+  const options = going.flatMap(out => returning.filter(back =>
+    out.depStationCode && out.arrStationCode &&
+    out.arrStationCode === back.depStationCode && out.depStationCode === back.arrStationCode
+  ).map(back => ({outbound:out, inbound:back,
     total:Math.round((out.fare + back.fare)*100)/100})))
     .sort((a,b) => a.total-b.total || a.outbound.departureTime.localeCompare(b.outbound.departureTime));
   return keepWeekendOptions(options, 6, 'rail');
@@ -178,7 +182,7 @@ export async function searchRail(query, now = new Date(), {
         Object.assign(result, {status:options.length ? 'success' : 'no_match', options,
           collectedAt:[out.collectedAt, back.collectedAt].sort()[0],
           expiresAt:[out.expiresAt, back.expiresAt].sort()[0],
-          message:options.length ? '' : '返程没有符合时间、周日到达且有二等座报价的直达车次'});
+          message:options.length ? '' : '未找到两端原站往返、符合时间且有二等座报价的直达组合'});
       } catch (error) {
         Object.assign(result, {status:'error', message:error.message});
       }
