@@ -1,3 +1,4 @@
+import {asiaCities} from './asia.js';
 import {photoSubjects} from './destination-photos.js';
 
 export const originAirports = {
@@ -63,3 +64,24 @@ const entries = [
 export const destinations = entries.map(([id, city, airport, tag, landmark, caption, hasPhoto = false]) =>
   ({id, city, airport, tag, landmark, caption, photoSubject: photoSubjects[id] || landmark,
     hasPhoto: hasPhoto || Object.hasOwn(photoSubjects, id)}));
+
+const international = [
+  {id:'jeju', city:'济州岛', country:'韩国', airport:'CJU', airports:['CJU'],
+    tag:'海边', landmark:'城山日出峰', caption:'沿海边走到城山日出峰，看火山口和海岸线。'},
+  {id:'seoul', city:'首尔', country:'韩国', airport:'SEL', airports:['ICN', 'GMP'],
+    tag:'城市', landmark:'景福宫 · 勤政殿', caption:'白天逛景福宫和北村，晚上去广藏市场吃小吃。'},
+  {id:'cheongju', city:'清州', country:'韩国', airport:'CJJ', airports:['CJJ'],
+    tag:'城市', landmark:'上党山城', caption:'沿着上党山城的城墙走一段，再逛寿岩谷和老城区。'},
+  {id:'tokyo', city:'东京', country:'日本', airport:'TYO', airports:['HND', 'NRT'],
+    tag:'城市', landmark:'东京晴空塔 · 隅田川', caption:'从浅草走到隅田川，等晴空塔亮灯。'},
+  {id:'osaka', city:'大阪', country:'日本', airport:'OSA', airports:['KIX', 'ITM', 'UKB'],
+    tag:'美食', landmark:'大阪城天守阁', caption:'白天绕大阪城散步，晚上去道顿堀吃章鱼烧。'},
+  {id:'kota-kinabalu', city:'亚庇', country:'马来西亚', airport:'BKI', airports:['BKI'],
+    tag:'海边', landmark:'丹绒亚路海滩日落', caption:'傍晚去丹绒亚路海滩看晚霞，第二天沿亚庇海滨散步。'},
+];
+
+destinations.push(...international.map(city => ({...city,
+  photoSubject:photoSubjects[city.id] ?? city.landmark, hasPhoto:Object.hasOwn(photoSubjects, city.id)})));
+
+destinations.push(...asiaCities);
+export const internationalAirports = Object.fromEntries([...international,...asiaCities].map(({city, airports}) => [city, airports]));

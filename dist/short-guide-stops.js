@@ -1,5 +1,11 @@
 // Short outdoor routes close to each destination's central lodging areas.
 export const shortGuideStops = {
+  "jeju": ["东门市场","龙头岩"],
+  "seoul": ["仁寺洞","清溪川"],
+  "cheongju": ["城安街","寿岩谷壁画村"],
+  "tokyo": ["浅草寺","上野公园"],
+  "osaka": ["道顿堀","法善寺横丁"],
+  "kota-kinabalu": ["亚庇海滨","加雅街"],
   xiamen: ['中山路', '沙坡尾'],
   chengdu: ['锦江合江亭', '人民公园外围'],
   guilin: ['杉湖', '正阳步行街'],

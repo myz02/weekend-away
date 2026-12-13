@@ -124,7 +124,7 @@ async function getLeg(store, fetchContext, fetchRailLeg, clock, from, to, date, 
 }
 
 export async function searchRail(query, now = new Date(), {
-  database, clock = () => new Date(), getRailSession = getSession, fetchRailLeg = fetchRailTrains,
+  database, clock = () => new Date(), getRailSession = getSession, fetchRailLeg = fetchRailTrains, onResult, cancelled,
 } = {}) {
   const today = shanghaiDate.format(now);
   const last = new Date(Date.parse(today + 'T00:00:00Z') + 14 * 86400000).toISOString().slice(0,10);
@@ -160,7 +160,7 @@ export async function searchRail(query, now = new Date(), {
   const cities = Object.keys(results);
   let index = 0;
   async function worker() {
-    while (index < cities.length) {
+    while (index < cities.length && !cancelled?.()) {
       const city = cities[index++], result = results[city], to = directory.cities[city];
       if (to) {
         // The official page decodes the URL with decodeURI, then splits on literal commas.
@@ -169,6 +169,7 @@ export async function searchRail(query, now = new Date(), {
       }
       if (!to || to === from) {
         Object.assign(result, {status:'no_match', message:'未匹配到目的地的 12306 站点'});
+        onResult?.(result);
         continue;
       }
       try {
@@ -177,6 +178,7 @@ export async function searchRail(query, now = new Date(), {
           Object.assign(result, {status:'no_match', message:'去程没有符合时间且有二等座报价的直达车次'});
           continue;
         }
+        if (cancelled?.()) return;
         const back = await getLeg(store, fetchContext, fetchRailLeg, clock, to, from, query.backDate, query.cacheOnly);
         const options = railPlans(out.trains, back.trains, query);
         Object.assign(result, {status:options.length ? 'success' : 'no_match', options,
@@ -185,6 +187,8 @@ export async function searchRail(query, now = new Date(), {
           message:options.length ? '' : '未找到两端原站往返、符合时间且有二等座报价的直达组合'});
       } catch (error) {
         Object.assign(result, {status:'error', message:error.message});
+      } finally {
+        onResult?.(result);
       }
     }
   }

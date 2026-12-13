@@ -1,7 +1,10 @@
+import {existsSync} from 'node:fs';
 import {chromium} from 'playwright';
 import {places} from './dist/flight-links.js';
 import {estimateDomesticFees, roundMoney} from './fees.mjs';
 import {spaceRequestStarts} from './request-spacing.mjs';
+import {internationalAirports} from './dist/destinations.js';
+import {compareInternational} from './international.mjs';
 
 const startSearch = spaceRequestStarts(1100);
 const validDateTime = /^\d{4}-\d{2}-\d{2} (?:[01]\d|2[0-3]):[0-5]\d$/;
@@ -9,7 +12,10 @@ let browserPromise;
 let retryAt = 0;
 
 function browser() {
-  return browserPromise ??= chromium.launch({executablePath:process.env.WEEKEND_CHROMIUM_EXECUTABLE}).then(instance => {
+  const executablePath = process.env.WEEKEND_CHROMIUM_EXECUTABLE;
+  const options = executablePath ? {executablePath}
+    : existsSync(chromium.executablePath()) ? {channel:'chromium'} : {channel:'chrome'};
+  return browserPromise ??= chromium.launch(options).then(instance => {
     instance.once('disconnected', () => { browserPromise = undefined; });
     return instance;
   }).catch(error => { browserPromise = undefined; throw error; });
@@ -48,13 +54,20 @@ export function tongchengFlights(state, {origin, destination, date, url, collect
 }
 
 export async function collectTongcheng(origin, destination, date) {
+  if (Object.hasOwn(internationalAirports, origin) || Object.hasOwn(internationalAirports, destination)) {
+    return compareInternational(origin, destination, date);
+  }
   if (retryAt > Date.now()) throw limited();
+  // A missing browser affects every route. Don't queue a launch per city.
+  const instance = await browser().catch(() => {
+    throw Error('同程查询浏览器无法启动，请检查 Chrome 或 Chromium 安装');
+  });
   return startSearch(async () => {
     if (retryAt > Date.now()) throw limited();
     const url = tongchengUrl(origin, destination, date);
     let page;
     try {
-      page = await (await browser()).newPage({locale:'zh-CN', timezoneId:'Asia/Shanghai'});
+      page = await instance.newPage({locale:'zh-CN', timezoneId:'Asia/Shanghai'});
       const response = await page.goto(url, {waitUntil:'domcontentloaded', timeout:10000});
       const blocked = async () => [403, 429].includes(response?.status()) ||
         /请完成安全验证|访问过于频繁|请完成验证码/.test(await page.locator('body').innerText({timeout:1000}).catch(() => ''));

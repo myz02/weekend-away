@@ -97,8 +97,8 @@ test('每批次覆盖站点航线，重复查询及重启只读缓存，失败�
   assert.equal(calls.length, cache.status().progress.total);
   assert(calls.some(([from, to, date, hour]) => from === '青岛' && to === '杭州' && date === '2026-11-22' && hour === 18));
   assert(calls.some(([from, to, date, hour]) => from === '深圳' && to === '张家界' && date === '2026-11-20' && hour === 21));
-  assert(calls.some(([from, to, date, hour]) => from === '深圳' && to === '厦门' && date === '2026-11-21' && hour === 7));
-  assert(calls.some(([from, to, date, hour]) => from === '深圳' && to === '厦门' && date === '2026-12-26' && hour === 7));
+  assert(calls.some(([from, to, date, hour]) => from === '深圳' && to === '厦门' && date === '2026-11-21' && hour === 0));
+  assert(calls.some(([from, to, date, hour]) => from === '深圳' && to === '厦门' && date === '2026-12-26' && hour === 0));
   const initialCalls = calls.length;
   assert.equal(cache.status().lastBatch.outcomes.success, initialCalls);
   const query = {origin: '深圳', destinations: ['厦门'], outDate: '2026-11-28',

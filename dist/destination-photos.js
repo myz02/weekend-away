@@ -1,5 +1,11 @@
 // Verified photo subjects for the added destination assets. See images/CREDITS.md.
 export const photoSubjects = {
+  "jeju": "城山日出峰",
+  "seoul": "景福宫 · 勤政殿",
+  "cheongju": "上党山城",
+  "tokyo": "东京晴空塔 · 暮色",
+  "osaka": "大阪城天守阁",
+  "kota-kinabalu": "丹绒亚路海滩日落",
   "altay": "喀纳斯湖",
   "baoding": "城市风景",
   "beihai": "北海银滩",

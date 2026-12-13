@@ -1,5 +1,6 @@
 import {spaceRequestStarts} from './request-spacing.mjs';
 import {places, searchUrl, roundTripSearchUrl} from './dist/flight-links.js';
+import {internationalAirports} from './dist/destinations.js';
 export {destinationAirports, places, searchUrl, roundTripSearchUrl} from './dist/flight-links.js';
 import {keepWeekendOptions} from './dist/weekend-window.js';
 import { estimateDomesticFees, roundMoney } from './fees.mjs';
@@ -8,9 +9,10 @@ const exec=promisify(execFile),cli=fileURLToPath(new URL('./node_modules/@fly-ai
 const launchSearch = spaceRequestStarts(1800);
 const rateLimitPattern = /429|rate limit|risk control|限流/i;
 let cooldownUntil = 0;
+let trialExhausted = false;
 
 function rateLimitError() {
-  return Object.assign(Error(friendlyError('429')), {
+  return Object.assign(Error(friendlyError(trialExhausted ? 'Trial limit reached' : '429')), {
     code: 'FLYAI_RATE_LIMIT',
     retryAt: new Date(cooldownUntil).toISOString(),
   });
@@ -19,18 +21,22 @@ function rateLimitError() {
 function quoteError(error) {
   const raw = String(error?.stderr || error?.message || error);
   if (rateLimitPattern.test(raw)) {
+    trialExhausted = /trial limit reached/i.test(raw);
     cooldownUntil = Date.now() + 60000;
     return rateLimitError();
   }
   return Error(friendlyError(error));
 }
-export function friendlyError(error){const text=String(error?.stderr||error?.message||error);if(/429|rate limit|risk control|限流/i.test(text))return '飞猪体验通道请求较频繁，请稍后重新查询；其他成功报价已保留';if(/401|403|api.?key|unauthorized/i.test(text))return '飞猪体验通道要求授权，本次未取得价格';if(/timeout|timed out|ETIMEDOUT/i.test(text))return '飞猪查询超时，请稍后重试';return '飞猪暂未返回可用报价，请稍后重试或在飞猪核价'}
+export function friendlyError(error){const text=String(error?.stderr||error?.message||error);if(/trial limit reached/i.test(text))return '飞猪试用额度已用完';if(/429|rate limit|risk control|限流/i.test(text))return '飞猪体验通道请求较频繁，请稍后重新查询；其他成功报价已保留';if(/401|403|api.?key|unauthorized/i.test(text))return '飞猪体验通道要求授权，本次未取得价格';if(/timeout|timed out|ETIMEDOUT/i.test(text))return '飞猪查询超时，请稍后重试';return '飞猪暂未返回可用报价，请稍后重试或在飞猪核价'}
 // These destinations are marketed under a regional name or served by a nearby city.
 const airportSearchCities = new Set(['金华', '嘉兴', '西双版纳', '香格里拉', '九寨沟', '潮汕', '呼伦贝尔', '长白山']);
-const flyQuery = city => airportSearchCities.has(city) ? places[city] : city;
-const matchesCity = (city, returnedName, station) => airportSearchCities.has(city)
-  ? station === places[city]
-  : returnedName === city;
+const flyQuery = city => airportSearchCities.has(city) || Object.hasOwn(internationalAirports, city)
+  ? places[city] : city;
+function matchesCity(city, returnedName, station) {
+  if (Object.hasOwn(internationalAirports, city)) return internationalAirports[city].includes(station);
+  return airportSearchCities.has(city) ? station === places[city] : returnedName === city;
+}
+
 export function normalizeItems(items, { origin, destination, date, url, collectedAt = new Date() }) {
   const flights = [];
   for (const item of items) {
@@ -51,7 +57,9 @@ export function normalizeItems(items, { origin, destination, date, url, collecte
       const link = new URL(item.jumpUrl);
       if (['https:', 'http:'].includes(link.protocol)) booking = link.href;
     } catch {}
-    const fees = estimateDomesticFees(s.depStationCode, s.arrStationCode, collectedAt);
+    const international = Boolean(s.depCityAbroad || s.arrCityAbroad ||
+      Object.hasOwn(internationalAirports, origin) || Object.hasOwn(internationalAirports, destination));
+    const fees = international ? null : estimateDomesticFees(s.depStationCode, s.arrStationCode, collectedAt);
     const tax = fees ? fees.airport + fees.fuel : null;
     const flight = {
       number: s.marketingTransportNo,
@@ -62,7 +70,7 @@ export function normalizeItems(items, { origin, destination, date, url, collecte
       depAirportCode: s.depStationCode, arrAirportCode: s.arrStationCode,
       departureDateTime: s.depDateTime, arrivalDateTime: s.arrDateTime,
       nextDay: s.arrDateTime.slice(0, 10) !== date,
-      platform: '飞猪 FlyAI', currency: 'CNY', adults: 1, cabin: 'economy', direct: true,
+      platform: '飞猪 FlyAI', currency: 'CNY', adults: 1, cabin: 'economy', direct: true, international,
       fare, tax, fees, estimated: fees !== null, total: tax === null ? null : roundMoney(fare + tax),
       rawPrice: String(raw), rawFee: fees ? '按国内成人标准估算' : '税费待核实',
       url: booking, sourceUrl: url, collectedAt: collectedAt.toISOString(),
@@ -173,7 +181,7 @@ export function combine(out, back, earliest, latest = '23:59', returnEarliest) {
       const total = Number.isFinite(a.total) && Number.isFinite(b.total) ? roundMoney(a.total + b.total) : null;
       pairs.push({
         outbound: a, inbound: b,
-        fare: roundMoney(a.fare + b.fare),
+        fare: Number.isFinite(a.fare) && Number.isFinite(b.fare) ? roundMoney(a.fare + b.fare) : null,
         total,
         estimated: Boolean(a.estimated || b.estimated),
       });

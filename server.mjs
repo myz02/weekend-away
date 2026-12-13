@@ -43,7 +43,7 @@ async function openRoundTrip(params, res) {
   if (params.get('resolve') === '1') return json(res, 200, result);
   return res.writeHead(302, {Location: result.bookingUrl || result.searchUrl, 'Cache-Control': 'no-store'}).end();
 }
-const railCities = Object.fromEntries(destinations.map(({city}) => [city, true]));
+const railCities = Object.fromEntries(destinations.filter(city => !city.country).map(({city}) => [city, true]));
 
 function validSearch(query) {
   if (!query || !Object.hasOwn(originAirports, query.origin)) return false;
@@ -86,10 +86,39 @@ export async function createWeekendServer({
     let query;
     try { query = JSON.parse(body); } catch { return json(res, 400, {error:'查询条件无效'}); }
     if (!validSearch(query)) return json(res, 400, {error:'查询条件无效'});
-    const result = query.mode === 'rail'
-      ? await searchRail(query, now(), {database, clock:now})
-      : await fares.search(query);
-    return json(res, 200, result);
+    const run = (params, options) => params.mode === 'rail'
+      ? searchRail(params, now(), {database, clock:now, ...options})
+      : fares.search(params, options);
+    if (req.headers.accept !== 'application/x-ndjson' || query.cacheOnly) {
+      return json(res, 200, await run(query));
+    }
+
+    // Resolve all local hits before slow routes can occupy the workers.
+    const cached = await run({...query, cacheOnly:true});
+    const hits = {}, missing = [];
+    for (const [city, item] of Object.entries(cached.results)) {
+      if (item.status === 'success' || item.status === 'no_match') hits[city] = item;
+      if (!hits[city] || item.partial) missing.push(city);
+    }
+    if (res.destroyed) return;
+    res.writeHead(200, {'Content-Type':'application/x-ndjson; charset=utf-8',
+      'Cache-Control':'no-store, no-transform', 'X-Accel-Buffering':'no'});
+    const send = data => {
+      if (!res.destroyed) res.write(JSON.stringify(data) + '\n');
+    };
+    send({results:hits, cached:true});
+    if (missing.length) {
+      try {
+        await run({...query, destinations:missing}, {
+          cancelled:() => res.destroyed,
+          onResult:item => send({results:{[item.city]:item}}),
+        });
+      } catch (error) {
+        send({error:query.mode === 'rail' && error.message.startsWith('12306')
+          ? error.message : '查询暂不可用，请稍后重试'});
+      }
+    }
+    res.end();
   }
 
   const server = http.createServer(async (req, res) => {

@@ -1,36 +1,45 @@
+import {fliggyBookingLinks} from './flight-links.js';
+import {budgetSettings,readModeBudgets} from './mode-budgets.js';
 import {returnDate, weekend} from './engine.js';
 import {plansWithinBudget} from './budget.js';
 import {syncDepartureCalendar} from './departure-calendar.js';
 import {destinations as cities} from './destinations.js';
+import {internationalBookingUrl} from './flight-links.js';
 import {cityGuides} from './city-guides.js';
 import {guideRouteDetails} from './guide-route-details.js';
 import {guideMapLink, localCostItems, weekendCost} from './trip-planning.js';
 import {shortGuideStops} from './short-guide-stops.js';
-import {fitGuideDay, returnBefore, weekendWindow} from './weekend-window.js';
+import {fitGuideDay, returnBefore, weekendWindow, recommendedPlan} from './weekend-window.js';
 
 document.documentElement.dataset.live = '1';
 
 const $ = selector => document.querySelector(selector);
 const money = amount => '¥' + amount.toLocaleString('zh-CN', {maximumFractionDigits: 2});
-function chooseHeroDestination() {
+function initScenes() {
+  const panoramas = ['guilin', 'huangshan', 'altay', 'lijiang', 'xiamen'];
+  const scenes = cities.filter(city => city.hasPhoto && panoramas.includes(city.id));
+  if (scenes.length < 2) {
+    document.querySelectorAll('.scenes button').forEach(button => button.hidden = true);
+    return;
+  }
   let previous;
   try { previous = sessionStorage.getItem('weekend-hero'); } catch {}
-  const panoramas = ['guilin', 'chongqing', 'qingdao', 'nanning', 'xiamen'];
-  const choices = cities.filter(city => city.hasPhoto && panoramas.includes(city.id) && city.id !== previous);
-  const destination = choices[Math.floor(Math.random() * choices.length)];
-  const image = $('.hero-image');
-  const label = destination.city + ' · ' + destination.photoSubject;
-  if (destination.id !== 'guilin') {
-    image.removeAttribute('srcset');
-    image.removeAttribute('sizes');
-    image.src = 'images/' + destination.id + '.webp';
+  const choices = scenes.filter(city => city.id !== previous);
+  let index = scenes.indexOf(choices[Math.floor(Math.random() * choices.length)]);
+  function show(step) {
+    index = (index + step + scenes.length) % scenes.length;
+    const destination = scenes[index];
+    const image = $('.hero-image');
+    image.src = 'images/' + (destination.id === 'guilin' ? 'guilin-hero' : destination.id) + '.webp';
+    image.alt = destination.city + ' · ' + destination.photoSubject;
+    $('.hero-location').textContent = image.alt;
+    try { sessionStorage.setItem('weekend-hero', destination.id); } catch {}
   }
-  image.alt = label;
-  $('.hero-location').textContent = label;
-  try { sessionStorage.setItem('weekend-hero', destination.id); } catch {}
+  $('.scenes button:first-of-type').onclick = () => show(-1);
+  $('.scenes button:last-of-type').onclick = () => show(1);
+  show(0);
 }
-
-chooseHeroDestination();
+initScenes();
 
 let job = null, tag = '全部', saved = false, busy = false, available = false;
 let hasSearched = false;
@@ -61,6 +70,17 @@ const searchModes = () => {
   const mode = $('#travel-mode input:checked').value;
   return mode === 'compare' ? ['flight', 'rail'] : [mode];
 };
+const budgetKey = 'weekend-mode-budgets';
+let storedBudgets;
+try { storedBudgets = localStorage.getItem(budgetKey); } catch {}
+const modeBudgets = readModeBudgets(storedBudgets);
+const budgetMode = () => searchModes().length > 1 ? 'flight' : searchModes()[0];
+function restoreBudget() {
+  const mode = budgetMode();
+  const {min,max,step} = budgetSettings[mode];
+  Object.assign($('#budget'), {min,max,step,value:modeBudgets[mode]});
+}
+restoreBudget();
 let refreshTrip;
 
 function clock(minutes) {
@@ -80,9 +100,34 @@ function playTime(minutes) {
   const remainder = rounded % 60;
   return [hours && `${hours} 小时`, remainder && `${remainder} 分钟`].filter(Boolean).join(' ');
 }
+const country = $('#country');
+for (const name of new Set(cities.map(city => city.country).filter(Boolean))) {
+  country.add(new Option(name, name));
+}
+country.onchange = () => {
+  $('#city-search').value = '';
+  if (!busy) {
+    job = null;
+    appliedBudget = null;
+    noteText.textContent = '';
+  }
+  render();
+};
+const citiesWithCode = new Set(cities.flatMap(city => [city.airport, ...(city.airports ?? [])])
+  .filter(Boolean).map(code => code.toLowerCase()));
 function matchesCityKeyword(city) {
   const keyword = $('#city-search').value.trim().toLowerCase();
-  return [city.city, city.landmark, city.id, city.airport].some(value => value?.toLowerCase().includes(keyword));
+  if (city.regional && !saved && !keyword && !country.value) return false;
+  if (country.value && city.country !== country.value) return false;
+  if (/^[a-z]{3}$/.test(keyword) && citiesWithCode.has(keyword)) {
+    return [city.airport, ...(city.airports ?? [])].includes(keyword.toUpperCase());
+  }
+  return [city.city, city.country, city.country === '印度尼西亚' ? '印尼' : '', city.alias, city.landmark, city.id.replace(/^asia-/, ''), city.airport, ...(city.airports ?? [])]
+    .some(value => value?.toLowerCase().includes(keyword));
+}
+function matchesFilters(city) {
+  return matchesCityKeyword(city) && (!saved || favorites.includes(city.id))
+    && (tag === '全部' || (tag === '境外' && city.country) || city.tag === tag || (tag === '城市' && ['成都', '重庆', '昆明', '青岛', '厦门'].includes(city.city)));
 }
 function quoteFor(city, mode, sort = $('#sort').value) {
   const source = job?.sources[mode];
@@ -90,26 +135,39 @@ function quoteFor(city, mode, sort = $('#sort').value) {
   const pending = source?.pending.has(city.city);
   const latest = job?.query.latest;
   const limit = appliedBudget ?? Infinity;
+  if (mode === 'rail' && city.country) {
+    return {mode, plans: [], text: '该目的地仅支持航班查询'};
+  }
   if (mode === 'flight' && !city.airport) {
     return {mode, plans: [], text: '暂无直飞查询入口'};
   }
-  if (pending) return {mode, plans: [], text: '查询中…'};
+  if (pending && !result?.options?.length) return {mode, plans: [], text: '查询中…'};
   if (!result) return {mode, plans: [], text: '尚未查询', retry: !!appliedBudget};
-  if (result.status === 'error') return {mode, result, plans: [], text: '暂未拿到报价', retry: true};
+  if (result.status === 'error') return {mode, result, plans: [], text: city.country && result.message ? result.message : '暂未拿到报价', retry: true};
   if (result.status === 'unavailable') return {mode, result, plans: [], text: result.message};
-  if (result.status === 'no_match') return {mode, result, plans: [], text: '没有合适班次'};
+  if (result.status === 'no_match') return {mode, result, plans: [], text: city.country && result.message ? result.message : '没有合适班次'};
   if (result.status !== 'success') return {mode, result, plans: [], text: '暂未拿到报价', retry: true};
 
   const timely = (result.options ?? []).filter(plan => returnBefore(plan.inbound, latest));
   if (!timely.length) return {mode, result, plans: [], text: '没有合适班次'};
   const priced = plansWithinBudget({options: timely}, Infinity).sort((a, b) => a.total - b.total);
-  if (!priced.length) return {mode, result, plans: [], text: '总价待核实'};
+  if (!priced.length) {
+    const reference = city.country && mode === 'flight' ? timely : [];
+    return {mode, result, plans: [], reference, text: reference.length
+      ? `往返票面 ${money(reference[0].fare)} · 税费待核实` : '总价待核实'};
+  }
   const lowest = priced[0].total;
   if (lowest > limit) {
-    return {mode, result, plans: [], text: `最低 ${money(lowest)}，差 ${money(Math.round((lowest - limit) * 100) / 100)}`};
+    return {mode, result, plans: [], reference:city.country ? priced : undefined,
+      text: `最低 ${money(lowest)}，差 ${money(Math.round((lowest - limit) * 100) / 100)}`};
   }
   const plans = plansWithinBudget({options: priced}, limit);
-  if (sort === 'play') {
+  if (sort === 'recommended' && mode === 'flight' && plans.length) {
+    const first = recommendedPlan(plans, mode);
+    plans.splice(plans.indexOf(first), 1);
+    plans.unshift(first);
+  }
+  if (sort === 'play' || (sort === 'recommended' && mode === 'rail')) {
     plans.sort((a, b) => (weekendWindow(b, mode)?.usableMinutes ?? -1) - (weekendWindow(a, mode)?.usableMinutes ?? -1)
       || a.total - b.total);
   }
@@ -124,6 +182,11 @@ function retryButton(city, quote) {
   return button;
 }
 
+function earlyFlight(flight) {
+  if (!flight || flight.departureTime >= '08:00' || new Date(flight.date + 'T00:00:00Z').getUTCDay() !== 6) return '';
+  return flight.departureTime < '06:00' ? '周六红眼航班' : '周六早班';
+}
+
 function createQuote(city, quote) {
   const {mode, plans, result, text} = quote;
   const quoteBox = make('div', 'transport-quote');
@@ -132,15 +195,23 @@ function createQuote(city, quote) {
   if (!plan) {
     quoteBox.append(make('p', 'quote-caption', text));
     if (quote.retry) quoteBox.append(retryButton(city, quote));
+    if (city.country && result?.status === 'error') {
+      quoteBox.append(sourceLink({title:'同程核对去程', url:internationalBookingUrl(job.query.origin, city.city, job.query.outDate)}));
+    }
     return quoteBox;
   }
+  const label = mode === 'flight' && earlyFlight(plan.outbound);
+  if (result.partial) quoteBox.append(make('small', 'quote-caption', '部分时段未取得报价'));
+  if (label) quoteBox.append(make('small', 'early-flight', label + ' ' + plan.outbound.departureTime));
   const timing = weekendWindow(plan, mode);
   const stale = Date.now() - Date.parse(result.collectedAt) > 86400000;
   quoteBox.append(
     make('b', 'quote-price', money(plan.total)),
-    make('small', 'quote-caption', (mode === 'rail' ? '二等座往返' : plan.estimated ? '往返含费估算' : '往返含费')
+    make('small', 'quote-caption', (mode === 'rail' ? '二等座往返' : plan.fare === null ? '往返参考价' : plan.estimated ? '往返含费估算' : '往返含费')
       + (stale ? ' · 旧报价' : '')),
   );
+  const lowest = Math.min(...plans.map(p=>p.total));
+  if (lowest < plan.total) quoteBox.append(make('small','quote-caption','其他时段低至 ' + money(lowest)));
   if (timing) {
     quoteBox.append(make('small', 'quote-play', `可玩约 ${playTime(timing.usableMinutes)}`));
   }
@@ -159,9 +230,14 @@ function createCard(city, quotes) {
   } else {
     art.classList.add('city-text-art');
     art.dataset.theme = city.tag;
+    if (city.regional) {
+      art.classList.add('airport-art');
+      art.append(make('b', 'airport-code', city.airport));
+    }
   }
   const favorited = favorites.includes(city.id);
-  const favorite = make('button', 'save' + (favorited ? ' saved' : ''), favorited ? '♥' : '♡');
+  const favorite = make('button', 'save' + (favorited ? ' saved' : ''));
+  favorite.append($('#favorites svg').cloneNode(true));
   favorite.type = 'button';
   favorite.setAttribute('aria-label', (favorited ? '取消收藏' : '收藏') + city.city);
   favorite.setAttribute('aria-pressed', String(favorited));
@@ -171,21 +247,36 @@ function createCard(city, quotes) {
     window.dispatchEvent(new CustomEvent('live-favorites-changed', {detail: favorites}));
     render();
   };
-  art.append(make('span', 'art-tag', city.hasPhoto ? city.photoSubject : city.landmark), favorite);
+  art.append(favorite);
   const body = make('div', 'card-body');
-  body.append(make('h3', '', city.city));
+  const caption = make('div', 'city-caption');
+  const landmark = make('span', 'art-tag', city.regional ? '查航班' : city.id.startsWith('asia-') ? city.landmark : city.photoSubject || city.landmark);
+  landmark.prepend($('.scenes svg').cloneNode(true));
+  caption.append(make('h3', '', city.city), landmark);
+  if (city.country) landmark.append(' · ' + city.country);
+  art.append(caption);
+  card.classList.toggle('preview', !quotes.length);
   const guide = cityGuides[city.id];
   if (quotes.length) {
     const comparison = make('div', 'transport-quotes');
     comparison.append(...quotes.map(quote => createQuote(city, quote)));
     body.append(comparison);
   }
-  if (guide || quotes.some(quote => quote.plans.length)) {
-    const label = '看行程 ↗';
+  if (city.regional || guide || quotes.some(quote => quote.plans.length)) {
+    const label = quotes.length ? '看行程 ↗' : '↗';
     const button = make('button', 'detail', label);
     button.type = 'button';
-    button.setAttribute('aria-label', `${label.replace(' ↗', '')}：${city.city}`);
-    button.onclick = () => showPlans(city);
+    button.setAttribute('aria-label', `看行程：${city.city}`);
+    if (city.regional && !quotes.length) {
+      button.setAttribute('aria-label', '查询航班：' + city.city);
+      button.onclick = () => {
+        $('#city-search').value = city.airport;
+        if (!busy) {
+          if (searchModes()[0] === 'rail') $('#travel-mode input[value="flight"]').click();
+          void loadFares(budget());
+        }
+      };
+    } else button.onclick = () => showPlans(city);
     const actions = make('div', 'live-card-actions');
     actions.append(button);
     body.append(actions);
@@ -194,12 +285,20 @@ function createCard(city, quotes) {
   return card;
 }
 
+function updateBudget() {
+  const slider = $('#budget');
+  $('#budget-value').textContent = money(budget());
+  slider.style.setProperty('--fill', (budget() - slider.min) / (slider.max - slider.min) * 100 + '%');
+}
+
 function render() {
   syncDepartureCalendar();
   const earliest = $('#earliest').value;
   const returnEarliest = $('#return-earliest').value;
   const latest = $('#return-latest').value;
-  $('#time-preferences-value').textContent = [earliest && `去 ${earliest} 后`,
+  const fridayFlight = searchModes().includes('flight') && $('#departure-day').value === '5';
+  $('#time-preferences-value').textContent = [earliest && (fridayFlight
+    ? '飞机 ' + earliest + ' 至周六 08:00 前' : '去 ' + earliest + ' 后'),
     returnEarliest && `回 ${returnEarliest} 后`, latest && `${latest} 前抵达`].filter(Boolean).join(' · ');
   for (const [mode, source] of Object.entries(job?.sources ?? {})) {
     const expired = new Set();
@@ -216,11 +315,10 @@ function render() {
   const sort = $('#sort').value;
   const modes = job?.modes ?? [];
   const matchingCities = cities.filter(city => (!job || city.city !== origin)
-    && matchesCityKeyword(city)
-    && (tag === '全部' || city.tag === tag || (tag === '城市' && ['成都', '重庆', '昆明', '青岛', '厦门'].includes(city.city)))
-    && (!saved || favorites.includes(city.id)))
+    && matchesFilters(city))
     .map(city => {
-      const quotes = modes.map(mode => quoteFor(city, mode, sort));
+      const quotes = modes.filter(mode => mode !== 'rail' || !city.country || modes.length === 1)
+        .map(mode => quoteFor(city, mode, sort));
       const priced = quotes.filter(quote => quote.plans.length);
       return {
         city, quotes, priced: priced.length > 0,
@@ -232,8 +330,8 @@ function render() {
   const entries = matchingCities.filter(entry => !filtered || entry.priced);
   const others = filtered ? matchingCities.filter(entry => !entry.priced) : [];
   if (sort === 'price') entries.sort((a, b) => a.total - b.total);
-  if (sort === 'play') entries.sort((a, b) => b.playable - a.playable || a.total - b.total);
-  $('#budget-value').textContent = money(budget());
+  if (sort === 'play' || sort === 'recommended') entries.sort((a, b) => b.playable - a.playable || a.total - b.total);
+  updateBudget();
   $('#fav-count').textContent = favorites.length;
   $('#sort').hidden = !job;
   if (!busy) {
@@ -249,16 +347,23 @@ function render() {
   $('#cards').replaceChildren(...entries.map(({city, quotes}) => createCard(city, quotes)));
   otherCities.hidden = !others.length;
   otherCities.querySelector('summary').textContent = `查看其他 ${others.length} 个目的地的报价状态`;
-  $('#unpriced-guide-cards').replaceChildren(...others.map(({city, quotes}) => createCard(city, quotes)));
+  $('#unpriced-guide-cards').replaceChildren(...(otherCities.open ? others.map(({city, quotes}) => createCard(city, quotes)) : []));
   empty.hidden = entries.length > 0 || (busy && filtered);
-  empty.querySelector('h3').textContent = filtered ? '目前没有预算内的往返报价' : '没有符合当前筛选的目的地';
-  empty.querySelector('p').textContent = filtered
+  const unverified = filtered && matchingCities.length && matchingCities.every(entry =>
+    entry.quotes.some(quote => quote.result?.status === 'error') &&
+    !entry.quotes.some(quote => quote.result?.status === 'success'));
+  empty.querySelector('h3').textContent = unverified ? '报价暂时无法核实' : filtered ? '目前没有预算内的往返报价' : '没有符合当前筛选的目的地';
+  empty.querySelector('p').textContent = unverified ? '平台未提供完整报价，仍可能有航班。展开下方城市可补查或前往购票平台核对。' : filtered
     ? '展开下方目的地，可查看差多少预算、没有合适班次或暂未拿到报价。'
     : '试试更换搜索词或目的地分类。';
 }
 
-function flightBreakdown(direction, flight, mode) {
+otherCities.ontoggle = render;
+
+function flightBreakdown(direction, flight, mode, bundled) {
   const section = make('section', 'flight-breakdown');
+  const label = direction === '去程' && mode === 'flight' && earlyFlight(flight);
+  if (label) section.append(make('small', 'early-flight', label));
   section.append(
     make('p', '', `${direction} ${flight.date} · ${flight.number} · ${flight.departureTime} → ${flight.arrivalTime}${flight.nextDay ? '（次日）' : ''}`),
     make('p', 'muted', mode === 'rail' ? `${flight.departureAirport} → ${flight.arrivalAirport}`
@@ -268,62 +373,34 @@ function flightBreakdown(direction, flight, mode) {
     section.append(make('p', 'fee-line', `二等座 ${money(flight.fare)} · ${flight.seats === '有' ? '有余票' : '余票 ' + flight.seats + ' 张'}`));
     return section;
   }
+  if (bundled) return section;
+  if (['Trip.com','Kiwi.com'].includes(flight.platform)) {
+    section.append(make('p', 'fee-line', flight.platform + ' 单程报价 ' + money(flight.total) + '（税费未单列）'));
+    return section;
+  }
   const fees = flight.fees;
   if (fees) {
     section.append(make('p', 'fee-line', `票面 ${money(flight.fare)} ＋ 机建 ${money(fees.airport)} ＋ 燃油 ${money(fees.fuel)} ＝ 估算 ${money(flight.total)}`));
+  } else if (Number.isFinite(flight.total) && Number.isFinite(flight.tax)) {
+    section.append(make('p', 'fee-line', `票面 ${money(flight.fare)} ＋ 税费 ${money(flight.tax)} ＝ ${money(flight.total)}`));
   } else {
     section.append(make('p', 'muted', `票面 ${money(flight.fare)} · ${flight.rawFee || '税费待核实'}`));
   }
   return section;
 }
 
-function roundTripBooking(destination, {origin, outDate, backDate}, {outbound, inbound}) {
-  const params = new URLSearchParams({
-    origin, destination, outDate, backDate,
-    outFlight: outbound.number, backFlight: inbound.number,
-    outTime: outbound.departureTime, backTime: inbound.departureTime,
-    depAirport: outbound.depAirportCode, arrAirport: outbound.arrAirportCode,
-    resolve: '1',
-  });
-  const actions = make('div', '');
-  const button = make('button', 'detail round-trip-search', '去飞猪选票价套餐 ↗');
-  button.type = 'button';
-  const status = make('p', 'muted');
-  status.setAttribute('role', 'status');
-  const search = make('a', 'detail round-trip-search', '去飞猪搜索往返 ↗');
-  search.target = '_blank';
-  search.rel = 'noopener noreferrer';
-  search.hidden = true;
-  actions.append(button, status, search);
-  button.onclick = async () => {
-    button.disabled = true;
-    search.hidden = true;
-    status.textContent = '正在核对飞猪往返套餐…';
-    try {
-      const response = await fetch('/api/round-trip?' + params, {cache: 'no-store'});
-      if (!response.ok) throw Error('暂时无法核对套餐，请重试。');
-      const result = await response.json();
-      if (!actions.isConnected || !$('#trip-dialog').open) return;
-      if (result.status === 'matched' && result.bookingUrl) {
-        status.textContent = '已找到对应套餐，正在打开飞猪…';
-        window.location.assign(result.bookingUrl);
-        return;
-      }
-      if (result.status === 'rate_limited') {
-        status.textContent = `飞猪暂时限制套餐查询。建议北京时间 ${fareTime(result.retryAt)} 后重试，也可以现在打开飞猪往返搜索。`;
-      } else {
-        status.textContent = result.status === 'no_match'
-          ? '飞猪未返回这两班对应的套餐。可打开往返搜索页按航班号查找。'
-          : (result.message || '飞猪套餐暂时无法核对，可稍后重试。');
-      }
-      search.href = result.searchUrl;
-      search.hidden = false;
-    } catch {
-      status.textContent = '暂时无法核对套餐，请重试。';
-    } finally {
-      button.disabled = false;
-    }
-  };
+function flightBooking(destination, {origin, outDate, backDate}) {
+  const urls = fliggyBookingLinks(origin, destination, outDate, backDate, navigator);
+  const link = make('a', 'detail round-trip-search', urls.app ? '飞猪网页版 ↗' : '去飞猪搜索往返 ↗');
+  link.href = urls.web;
+  link.target = '_blank';
+  link.rel = 'noopener noreferrer';
+  if (!urls.app) return link;
+
+  const actions = make('div', 'flight-booking-actions');
+  const app = make('a', 'detail round-trip-search flight-app-link', '打开飞猪 App ↗');
+  app.href = urls.app;
+  actions.append(app, link);
   return actions;
 }
 
@@ -390,6 +467,26 @@ function renderWeekendCost(selection, values) {
   return panel;
 }
 
+function mapControl(title, map) {
+  if (!map.choices?.length) {
+    const link = sourceLink({title, url:map.url});
+    link.setAttribute('aria-label', map.label);
+    return link;
+  }
+
+  const menu = make('details', 'guide-map-menu');
+  const summary = make('summary', '', title === '查看地图' ? title : `${title} · 地图`);
+  summary.setAttribute('aria-label', map.label);
+  const choices = make('div', 'guide-map-choices');
+  for (const {title, url} of map.choices) {
+    const link = make('a', '', `${title} ↗`);
+    link.href = url;
+    choices.append(link);
+  }
+  menu.append(summary, choices);
+  return menu;
+}
+
 function renderGuideDays(route, city, days, timing) {
   const sections = days.map((day, index) => {
     const window = timing?.days[index];
@@ -419,10 +516,8 @@ function renderGuideDays(route, city, days, timing) {
         const arrow = make('span', '', '↓');
         arrow.setAttribute('aria-hidden', 'true');
         const distance = details?.legs[position] ?? '查看地图';
-        const map = guideMapLink(city, stop, itinerary.stops[position + 1], distance);
-        const link = sourceLink({title: distance, url: map.url});
-        link.setAttribute('aria-label', map.label);
-        leg.append(arrow, link);
+        const map = guideMapLink(city, stop, itinerary.stops[position + 1], distance, navigator);
+        leg.append(arrow, mapControl(distance, map));
         item.append(leg);
       }
       stops.append(item);
@@ -481,7 +576,8 @@ function renderGuide(box, city, guide, selection, costValues) {
 
 function showPlans(city) {
   const guide = cityGuides[city.id];
-  const modes = job?.modes ?? searchModes();
+  const allModes = job?.modes ?? searchModes();
+  const modes = city.country && allModes.includes('flight') ? ['flight'] : allModes;
   const quotes = modes.map(mode => quoteFor(city, mode));
   const priced = quotes.filter(quote => quote.plans.length);
   const first = priced.reduce((best, candidate) => {
@@ -499,7 +595,8 @@ function showPlans(city) {
   dialog.setAttribute('aria-labelledby', title.id);
 
   let activeMode = first?.mode ?? modes[0];
-  let selection = first && {mode: first.mode, plan: first.plans[0]};
+  const initialPlan = first?.plans[0] ?? quotes.find(quote => quote.mode === activeMode)?.reference?.[0];
+  let selection = initialPlan && {mode:activeMode, plan:initialPlan};
   const costValues = Object.fromEntries(localCostItems.map(({id, amount}) => [id, String(amount)]));
   let showingGuide;
   const tabs = make('div', 'city-detail-options transport-tabs');
@@ -514,7 +611,8 @@ function showPlans(city) {
     }
     details.replaceChildren();
     const quote = quoteFor(city, activeMode);
-    const {plans, result} = quote;
+    const {result} = quote;
+    const plans = quote.plans.length ? quote.plans : (quote.reference ?? []);
     const rail = activeMode === 'rail';
     if (!plans.length) {
       details.append(make('p', 'muted', quote.text));
@@ -525,17 +623,35 @@ function showPlans(city) {
         const {origin, outDate, backDate} = job.query;
         const params = new URLSearchParams({origin, destination: city.city, outDate, backDate});
         details.append(sourceLink({title: '去飞猪查往返', url: '/api/round-trip?' + params}));
+        if (city.country) {
+          const nextDay = new Date(outDate + 'T00:00:00Z');
+          if (nextDay.getUTCDay() === 5) {
+            nextDay.setUTCDate(nextDay.getUTCDate() + 1);
+            const saturday = nextDay.toISOString().slice(0,10);
+            details.append(sourceLink({title:'同程查周六早班', url:internationalBookingUrl(origin, city.city, saturday)}));
+          }
+          details.append(
+            sourceLink({title:'同程查去程', url:internationalBookingUrl(origin, city.city, outDate)}),
+            sourceLink({title:'同程查返程', url:internationalBookingUrl(city.city, origin, backDate)}),
+          );
+        }
       }
       return;
     }
+    if (result?.partial) details.append(make('p', 'muted', '部分时段未取得报价，已保留其他班次。'));
+    if (quote.text) details.append(make('p', 'muted', quote.text));
     details.append(make('p', 'muted', rail
       ? '铁路 12306 · 二等座，余票及成交价以购票页为准。'
-      : '飞猪 FlyAI · 含机建燃油，成交价以购票页为准。'));
+      : city.country ? '当地时间 · 未标注整单的方案需分别购票。行李、税费和成交价以平台为准。'
+        : '含机建燃油估算，成交价以购票页为准。'));
     for (const [index, plan] of plans.entries()) {
       const row = make('div', 'trip-summary');
+      const price = Number.isFinite(plan.total)
+        ? `${plan.fare === null ? '往返参考价' : plan.estimated ? '往返估算' : '往返总价'} ${money(plan.total)}`
+        : `往返票面 ${money(plan.fare)} · 税费待核实`;
       row.append(
-        make('b', '', `方案 ${index + 1} · ${plan.estimated ? '往返估算' : '往返总价'} ${money(plan.total)}`),
-        flightBreakdown('去程', plan.outbound, activeMode), flightBreakdown('返程', plan.inbound, activeMode),
+        make('b', '', `方案 ${index + 1} · ${price}${plan.returnUrl ? ' · Kiwi.com 往返整单' : plan.outbound.platform ? ' · ' + [...new Set([plan.outbound.platform, plan.inbound.platform])].filter(Boolean).join(' + ') : ''}`),
+        flightBreakdown('去程', plan.outbound, activeMode, plan.returnUrl), flightBreakdown('返程', plan.inbound, activeMode, plan.returnUrl),
       );
       if (guide && weekendWindow(plan, activeMode)) {
         const view = make('button', 'detail guide-plan-button', '用这组班次看攻略');
@@ -547,9 +663,17 @@ function showPlans(city) {
         };
         row.append(view);
       }
-      if (rail) {
+      if (plan.returnUrl) {
+        row.append(make('p','muted','比同班次分开购买省 ' + money(plan.splitTotal - plan.total)),
+          sourceLink({title:'Kiwi.com 查看往返',url:plan.returnUrl}));
+      } else if (rail) {
         row.append(railBooking(result.searchUrl || 'https://www.12306.cn/'));
-      } else row.append(roundTripBooking(city.city, job.query, plan));
+      } else if (['同程旅行','Trip.com','Kiwi.com'].includes(plan.outbound.platform)) {
+        row.append(
+          sourceLink({title:plan.outbound.platform + ' 查看去程', url:plan.outbound.url}),
+          sourceLink({title:plan.inbound.platform + ' 查看返程', url:plan.inbound.url}),
+        );
+      } else row.append(flightBooking(city.city, {...job.query, outDate:plan.outbound.date}));
       details.append(row);
     }
     if (result.collectedAt) details.append(make('p', 'muted', '采集时间 ' + fareTime(result.collectedAt)));
@@ -605,17 +729,18 @@ function showPlans(city) {
     nav.append(transport, play);
     heading.append(nav);
   }
-  selectGuide(!!guide && !first);
+  selectGuide(!!guide && !initialPlan && !(city.country && job?.sources.flight?.results[city.city]));
   dialog.showModal();
 }
 
 function lock(value) {
   busy = value;
+  country.disabled = value;
   $('#departure-trigger').disabled = value;
   $('#travel-mode').disabled = value;
   for (const id of ['origin', 'departure', 'departure-day', 'earliest', 'return-earliest', 'return-latest']) $('#' + id).disabled = value;
-  $('.search-submit').disabled = value;
-  $('.search-submit').textContent = value ? '正在读取缓存…'
+  $('.search-submit').classList.toggle('search-running', value);
+  $('.search-submit').textContent = value ? '停止查询'
     : $('#city-search').value.trim() ? '查询匹配目的地 ↗' : '查询全部目的地 ↗';
 }
 
@@ -632,11 +757,54 @@ async function requestQuotes(search, mode, destinations, cacheOnly = false) {
   for (const city of requested) source.pending.add(city);
   render();
   refreshTrip?.(mode);
+  const streaming = !cacheOnly && typeof TextDecoderStream !== 'undefined';
+  const controller = new AbortController();
+  search.controllers.add(controller);
+  function accept(results, cached) {
+    for (const [city, item] of Object.entries(results)) {
+      if (!source.pending.has(city)) continue;
+      source.results[city] = item;
+      if (!cached || !item.partial) source.pending.delete(city);
+    }
+    if (job !== search) return;
+    if (busy) {
+      const remaining = Object.values(search.sources).reduce((n, s) => n + s.pending.size, 0);
+      noteText.textContent = `已查 ${search.total - remaining}/${search.total} 条线路，报价陆续更新中…`;
+    }
+    if (!search.frame) {
+      search.frame = requestAnimationFrame(() => {
+        search.frame = null;
+        if (job === search) render();
+      });
+    }
+    refreshTrip?.(mode, new Set(Object.keys(results)));
+  }
   try {
     const query = {...search.query, mode, cacheOnly, destinations: requested};
     const response = await fetch('/api/search', {
-      method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify(query),
+      method: 'POST', signal: controller.signal, body: JSON.stringify(query),
+      headers: {'Content-Type': 'application/json', Accept: streaming ? 'application/x-ndjson' : 'application/json'},
     });
+    if (response.ok && response.headers.get('content-type')?.includes('application/x-ndjson')) {
+      const reader = response.body.pipeThrough(new TextDecoderStream()).getReader();
+      let buffer = '';
+      while (true) {
+        const {value, done} = await reader.read();
+        if (done) break;
+        const lines = (buffer + value).split('\n');
+        buffer = lines.pop();
+        for (const line of lines) {
+          const part = JSON.parse(line);
+          if (part.error) throw Error(part.error);
+          accept(part.results, part.cached);
+        }
+      }
+      if (requested.some(city => source.pending.has(city))) throw Error('查询中断');
+      if (job === search && mode === 'flight' && requested.some(city => source.results[city]?.status === 'success')) {
+        try { localStorage.setItem('weekend-last-cache', JSON.stringify({status:'complete', query:search.query})); } catch {}
+      }
+      return;
+    }
     const data = await response.json();
     if (!response.ok) {
       for (const city of requested) {
@@ -655,9 +823,12 @@ async function requestQuotes(search, mode, destinations, cacheOnly = false) {
     }
   } catch {
     for (const city of requested) {
-      source.results[city] = {status: 'error', message: '暂时无法连接查询服务，请稍后补查。'};
+      if (source.pending.has(city) && !source.results[city]?.options?.length && !controller.signal.aborted) {
+        source.results[city] = {status: 'error', message: '暂时无法连接查询服务，请稍后补查。'};
+      }
     }
   } finally {
+    search.controllers.delete(controller);
     for (const city of requested) source.pending.delete(city);
     if (job === search) {
       render();
@@ -688,16 +859,18 @@ async function loadFares(limit) {
   const modes = searchModes();
   const queriedModes = limit === null ? modes.filter(mode => mode === 'flight') : modes;
   if (!queriedModes.length) return;
-  const destinations = cities.filter(city => city.city !== origin && matchesCityKeyword(city));
+  const destinations = cities.filter(city => city.city !== origin && matchesFilters(city));
   const byMode = Object.fromEntries(queriedModes.map(mode =>
-    [mode, destinations.filter(city => mode === 'rail' || city.airport).map(city => city.city)]));
+    [mode, destinations.filter(city => mode === 'rail' ? !city.country : city.airport).map(city => city.city)]));
   if (!Object.values(byMode).some(list => list.length)) {
-    noteText.textContent = '当前搜索没有可查询的线路，请更换交通方式或搜索词。';
+    noteText.textContent = tag === '境外' && !modes.includes('flight')
+      ? '境外目的地仅支持飞机，请切换交通方式。' : '当前搜索没有可查询的线路，请更换交通方式或搜索词。';
     return;
   }
   const query = {origin, outDate, backDate: returnDate(outDate), earliest, returnEarliest, ...(latest ? {latest} : {})};
   const sources = Object.fromEntries(modes.map(mode => [mode, {results: {}, pending: new Set()}]));
-  const search = {query, modes, sources};
+  const total = Object.values(byMode).reduce((n, list) => n + list.length, 0);
+  const search = {query, modes, sources, total, controllers:new Set()};
   job = search;
   appliedBudget = limit;
   otherCities.open = destinations.length === 1;
@@ -705,9 +878,22 @@ async function loadFares(limit) {
   lock(true);
   noteText.textContent = limit === null ? '正在读取机票缓存…' : '正在查询往返报价，先返回的结果会先显示。';
   try {
-    await Promise.all(queriedModes.map(mode => requestQuotes(search, mode, byMode[mode], limit === null)));
+    const overseas = new Set(destinations.filter(city => city.country).map(city => city.city));
+    await Promise.all(queriedModes.flatMap(mode => {
+      const requested = byMode[mode];
+      const batches = mode === 'flight' && overseas.size
+        ? [requested.filter(city => overseas.has(city)), requested.filter(city => !overseas.has(city))]
+        : [requested];
+      return batches.map(batch => requestQuotes(search, mode, batch, limit === null));
+    }));
     hasSearched = true;
-    noteText.textContent = '';
+    const all = Object.values(sources).flatMap(source => Object.values(source.results));
+    const errors = all.filter(item => item.status === 'error' || item.status === 'unavailable');
+    const emptyInternational = errors.find(item => item.alternateCode?.startsWith('INTERNATIONAL_'));
+    const limited = errors.find(item => item.code === 'FLYAI_RATE_LIMIT' || item.alternateCode === 'TONGCHENG_RATE_LIMIT');
+    noteText.textContent = search.stopped ? '查询已停止，已返回的报价仍可查看。'
+      : limit === null || !errors.length ? ''
+      : errors.length + ' 条线路未取得报价。' + ((emptyInternational || limited || errors[0]).message || '请稍后补查。');
   } finally {
     lock(false);
     render();
@@ -716,6 +902,11 @@ async function loadFares(limit) {
 
 $('#search-form').onsubmit = event => {
   event.preventDefault();
+  if (busy && job) {
+    job.stopped = true;
+    for (const controller of job.controllers) controller.abort();
+    return;
+  }
   void loadFares(budget());
 };
 
@@ -729,6 +920,7 @@ for (const id of ['origin', 'departure', 'departure-day', 'earliest', 'return-ea
   });
 }
 $('#travel-mode').onchange = () => {
+  restoreBudget();
   job = null;
   appliedBudget = null;
   if ($('#trip-dialog').open) $('#trip-dialog').close();
@@ -736,7 +928,15 @@ $('#travel-mode').onchange = () => {
   render();
 };
 
-$('#budget').oninput = () => { $('#budget-value').textContent = money(budget()); };
+$('#budget').oninput = () => {
+  modeBudgets[budgetMode()] = budget();
+  try { localStorage.setItem(budgetKey, JSON.stringify(modeBudgets)); } catch {}
+  updateBudget();
+  if (appliedBudget !== null) {
+    appliedBudget = budget();
+    render();
+  }
+};
 $('#sort').onchange = render;
 $('#city-search').oninput = () => {
   if (!job && !busy) noteText.textContent = '';
@@ -754,6 +954,12 @@ $('#chips').onclick = event => {
   const button = event.target.closest('[data-tag]');
   if (!button) return;
   tag = button.dataset.tag;
+  country.value = '';
+  $('#country-bar').hidden = tag !== '境外';
+  if (tag === '境外' && !busy && !job?.modes.includes('flight')) {
+    job = null;
+    appliedBudget = null;
+  }
   document.querySelectorAll('[data-tag]').forEach(item => item.classList.toggle('selected', item === button));
   render();
 };
@@ -767,7 +973,9 @@ $('#discover').onclick = () => setSaved(false);
 $('#favorites').onclick = () => setSaved(true);
 $('#reset').onclick = () => {
   tag = '全部';
-  $('#budget').value = 1200;
+  country.value = '';
+  $('#country-bar').hidden = true;
+  $('#budget').value = modeBudgets[budgetMode()] = budgetSettings[budgetMode()].initial;
   $('#city-search').value = '';
   if ($('#return-latest').value) {
     $('#return-latest').value = '';
@@ -777,7 +985,7 @@ $('#reset').onclick = () => {
   document.querySelectorAll('[data-tag]').forEach(item => item.classList.toggle('selected', item.dataset.tag === tag));
   setSaved(false);
 };
-$('#sort').value = 'price';
+$('#sort').value = 'recommended';
 window.addEventListener('live-render', () => { favorites = readFavorites(); render(); });
 lock(false);
 render();

@@ -1,12 +1,14 @@
 import {openDatabase} from './database.mjs';
 import {collect, destinationAirports} from './live.mjs';
+import {checkReturn} from './round-offer.mjs';
 import {runSearchBatch} from './search-batch.mjs';
 import {returnDate} from './dist/engine.js';
-import {originAirports} from './dist/destinations.js';
+import {originAirports, internationalAirports} from './dist/destinations.js';
 import {nextShanghaiNoon, openTemporaryFares} from './temporary-fares.mjs';
 
 const origins = Object.keys(originAirports);
-const destinations = Object.keys(destinationAirports);
+// International routes are looked up on demand, outside domestic prefetch.
+const destinations = Object.keys(destinationAirports).filter(city => !internationalAirports[city]);
 const validLeg = (from, to) => from !== to && (
   (Object.hasOwn(originAirports, from) && Object.hasOwn(destinationAirports, to)) ||
   (Object.hasOwn(originAirports, to) && Object.hasOwn(destinationAirports, from))
@@ -14,7 +16,7 @@ const validLeg = (from, to) => from !== to && (
 const clock = new Intl.DateTimeFormat('sv-SE', {timeZone: 'Asia/Shanghai',
   year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', hourCycle: 'h23'});
 const legKey = (from, to, date) => [date, from, to].join('/');
-const coverageKey = JSON.stringify([origins, Object.entries(destinationAirports).sort()]);
+const coverageKey = JSON.stringify(["sat-midnight", origins, destinations.map(city => [city,destinationAirports[city]]).sort()]);
 
 export function cacheSchedule(now) {
   const [day, hour] = clock.format(now).split(' ');
@@ -34,7 +36,7 @@ function coverage(outbound) {
   const calls = new Map();
   for (const date of outbound) {
     const back = returnDate(date);
-    const earliest = new Date(date + 'T12:00:00Z').getUTCDay() === 6 ? 7 : 21;
+    const earliest = new Date(date + 'T12:00:00Z').getUTCDay() === 6 ? 0 : 21;
     for (const from of origins) {
       for (const to of destinations) {
         if (from === to) continue;
@@ -52,6 +54,9 @@ export async function openFareCache(file, {fetchLeg = collect, fetchAlternateLeg
   const store = database ?? await openDatabase(file + '.sqlite', {legacyFlightFile: file, now});
   const temporary = openTemporaryFares(store, fetchLeg, now);
   const alternate = fetchAlternateLeg && openTemporaryFares(store, fetchAlternateLeg, now, 'tongcheng');
+  // Keep domestic fares, but never reuse old empty international snapshots.
+  const international = fetchAlternateLeg && openTemporaryFares(store, fetchAlternateLeg, now, 'international-compare-v4');
+  let pauseMessage;
   let refreshing = false;
   let progress = null;
   const started = store.latestRun();
@@ -91,6 +96,7 @@ export async function openFareCache(file, {fetchLeg = collect, fetchAlternateLeg
           result = await fetchLeg(from, to, date, {depHour});
         } catch (error) {
           if (error.code === 'FLYAI_RATE_LIMIT') {
+            pauseMessage = error.message.includes('试用额度') ? '飞猪试用额度已用完' : null;
             const nowDate = now();
             retryAt = new Date(nowDate.getTime() + 5 * 60000).toISOString();
             store.recordAttempt(runId, batch, leg, 'rate_limited', nowDate.toISOString());
@@ -133,7 +139,7 @@ export async function openFareCache(file, {fetchLeg = collect, fetchAlternateLeg
     refresh,
     status,
     close() { if (!database) store.close(); },
-    async search(query) {
+    async search(query, {onResult, cancelled} = {}) {
       await temporary.sweep();
       const schedule = cacheSchedule(now());
       const departure = new Date(query.outDate + 'T12:00:00Z');
@@ -149,6 +155,12 @@ export async function openFareCache(file, {fetchLeg = collect, fetchAlternateLeg
           throw Error('该航线或日期暂无完整缓存报价');
         }
         if (!canFetch) return cachedLeg(from, to, date);
+        if (retryAt && now().getTime() < Date.parse(retryAt)) {
+          const cached = temporary.read(from, to, date, filter);
+          if (cached) return cached;
+          if (store.covers(from, to, date)) return cachedLeg(from, to, date);
+          throw Object.assign(Error(pauseMessage || '飞猪查询限流，请稍后重试'), {code:'FLYAI_RATE_LIMIT'});
+        }
         usedOnDemand = true;
         return temporary.get(from, to, date, filter).catch(error => {
           if (store.covers(from, to, date)) return cachedLeg(from, to, date);
@@ -160,18 +172,18 @@ export async function openFareCache(file, {fetchLeg = collect, fetchAlternateLeg
         .map(city => [city, {city, status: 'queued'}]));
       const job = {status: 'queued', query: {...query, destinations: Object.keys(results)}, completed: 0, results};
       const lookupAlternate = alternate && ((from, to, date) => {
-        if (canFetch) return alternate.get(from, to, date, {});
-        const cached = alternate.read(from, to, date, {});
+        const provider = internationalAirports[from] || internationalAirports[to] ? international : alternate;
+        if (canFetch) return provider.get(from, to, date, {});
+        const cached = provider.read(from, to, date, {});
         if (!cached) throw Error('暂无同程缓存报价');
         return cached;
       });
-      await runSearchBatch(job, {fetchLeg:lookup, fetchAlternateLeg:lookupAlternate});
       const expirations = [];
-      for (const item of Object.values(results)) {
+      function finish(item) {
         if (item.inbound && item.outbound) {
           item.collectedAt = [item.inbound.collectedAt, item.outbound.collectedAt].sort()[0];
         }
-        const expiresAt = [item.inbound?.temporaryExpiresAt, item.outbound?.temporaryExpiresAt]
+        const expiresAt = [item.temporaryExpiresAt, item.inbound?.temporaryExpiresAt, item.outbound?.temporaryExpiresAt]
           .filter(Boolean).sort()[0];
         if (expiresAt) {
           item.temporaryExpiresAt = expiresAt;
@@ -179,7 +191,9 @@ export async function openFareCache(file, {fetchLeg = collect, fetchAlternateLeg
         }
         delete item.outbound;
         delete item.inbound;
+        onResult?.(item);
       }
+      await runSearchBatch(job, {fetchLeg:lookup, fetchAlternateLeg:lookupAlternate, compareReturn:item=>checkReturn(item,canFetch), onResult:finish, cancelled});
       const temporaryExpiresAt = expirations.sort()[0] ?? (usedOnDemand ? nextShanghaiNoon(now()) : null);
       return {...job, cache: status(), temporaryExpiresAt};
     },

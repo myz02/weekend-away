@@ -5,23 +5,33 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="description" content="按时间和预算发现适合周末出发的目的地。">
   <title>周末出逃计划 · 不请假的小旅行</title>
+  <link rel="icon" href="favicon.svg" type="image/svg+xml">
   <link rel="stylesheet" href="style.css">
 </head>
 <body>
   <header class="site-header">
-    <a class="brand" href="./"><span class="brand-mark" aria-hidden="true">↗</span><span>周末出逃计划</span></a>
+    <a class="brand" href="./"><svg class="brand-mark" aria-hidden="true" viewBox="0 0 44 40"><circle cx="30" cy="10" r="8" fill="#ffcf50"/><path d="M3 30 16 7l12 21 6-10 7 12M4 36q9-5 19-1t17-1" fill="none" stroke="currentColor" stroke-linejoin="round" stroke-linecap="round" stroke-width="4"/></svg><span>周末出逃计划</span></a>
     <nav aria-label="主导航">
       <button id="discover" class="nav active">发现目的地</button>
-      <button id="favorites" class="nav">我的收藏 <span id="fav-count">0</span></button>
+      <button id="favorites" class="nav"><svg class="glyph" aria-hidden="true" viewBox="0 0 24 24"><path d="M20 5a5.6 5.6 0 0 0-8 1 5.6 5.6 0 0 0-8-1C-1 10 6 16 12 21c6-5 13-11 8-16Z"/></svg>我的收藏 <span id="fav-count">0</span></button>
     </nav>
   </header>
   <main>
     <section class="hero">
-      <img class="hero-image" src="images/guilin-hero.webp" srcset="images/guilin.webp 800w, images/guilin-hero.webp 1100w" sizes="(max-width: 699px) 100vw, 1250px" alt="漓江绕过桂林兴坪村落，远处层叠的喀斯特山峰" fetchpriority="high">
+      <img class="hero-image" src="images/guilin-hero.webp" alt="漓江绕过桂林兴坪村落，远处层叠的喀斯特山峰" fetchpriority="high">
       <div class="hero-copy">
-        <h1>周末，去别处走走。</h1>
+        <h1>周末，去别处走走。<svg viewBox="0 0 240 16" aria-hidden="true"><path fill="#ffcf50" d="M1 12Q88 -6 235 5L239 8Q103 4 21 16Z"/></svg></h1>
+        <p>周五或周六出发，周日回来。</p>
+        <svg class="trail" aria-hidden="true" viewBox="0 0 200 90">
+          <path d="M3 70C52 87 113 40 86 33S72 98 167 22" fill="none" stroke="white" stroke-width="2" stroke-dasharray="5 7" stroke-linecap="round"/>
+          <path fill="#ffcf50" d="M157 12 198 2l-13 39-9-16 15-17-19 14z"/>
+        </svg>
       </div>
-      <p class="hero-location">桂林 · 兴坪漓江</p>
+      <div class="scenes">
+        <svg class="glyph" aria-hidden="true" viewBox="0 0 24 24"><path d="M20 10q0 5-8 12-8-7-8-12a8 8 0 1 1 16 0ZM15 10a3 3 0 1 1-6 0 3 3 0 1 1 6 0"/></svg><p class="hero-location" aria-live="polite">桂林 · 兴坪漓江</p>
+        <button aria-label="上一张风景" type="button">‹</button>
+        <button aria-label="下一张风景" type="button">›</button>
+      </div>
     </section>
 
     <form id="search-form" class="search-box">
@@ -38,12 +48,12 @@
           </label>
           <label>
             <input type="radio" name="travel-mode" value="compare">
-            <span>飞机 + 高铁</span>
+            <span><svg class="glyph" aria-hidden="true" viewBox="0 0 24 24"><path d="M3 7h17l-4-4M21 17H4l4 4"/></svg>飞机 + 高铁</span>
           </label>
         </div>
       </fieldset>
       <div class="search-fields">
-        <label class="search-field"><span class="field-label">出发城市</span>
+        <label class="search-field"><span class="field-label"><svg class="glyph" aria-hidden="true" viewBox="0 0 24 24"><path d="M20 10q0 5-8 12-8-7-8-12a8 8 0 1 1 16 0ZM15 10a3 3 0 1 1-6 0 3 3 0 1 1 6 0"/></svg>出发城市</span>
           <select id="origin"><option>深圳</option><option>上海</option><option>北京</option><option>广州</option><option>杭州</option><option>成都</option></select>
         </label>
         <div class="search-field departure-field">
@@ -75,7 +85,7 @@
       </div>
       <select id="departure-day" hidden aria-label="出发星期"><option value="5">周五</option><option value="6">周六</option></select>
       <details class="time-preferences">
-        <summary>时间偏好 <span id="time-preferences-value"></span></summary>
+        <summary><svg class="glyph" aria-hidden="true" viewBox="0 0 24 24"><path d="M22 12a10 10 0 1 1-20 0 10 10 0 1 1 20 0M12 6v6l4 2"/></svg>时间偏好 <span id="time-preferences-value"></span></summary>
         <div class="search-bottom">
           <label>去程 <input aria-label="去程最早出发时间" id="earliest" type="time" required value="21:00"> 后出发</label>
           <label>周日返程 <input aria-label="返程最早出发时间" id="return-earliest" type="time" required value="18:00"> 后出发</label>
@@ -89,11 +99,15 @@
       <div class="results-summary"><h2 id="section-title">目的地</h2><p id="result-summary"></p><p class="data-note" role="status"></p></div>
       <div class="destination-controls">
         <input id="city-search" type="search" aria-label="搜索目的地" placeholder="搜索城市">
-        <select id="sort" aria-label="排序"><option value="recommended">推荐优先</option><option value="price">往返含费总价从低到高</option><option value="play">预计可玩时间最长</option></select>
+        <select id="sort" aria-label="排序"><option value="recommended">推荐优先</option><option value="price">含费总价升序</option><option value="play">可玩时间最长</option></select>
       </div>
     </section>
     <div class="chips" id="chips">
-      <button class="selected" data-tag="全部">全部目的地</button><button data-tag="海边">海边</button><button data-tag="美食">美食</button><button data-tag="山野">山野</button><button data-tag="城市">城市漫游</button>
+      <button class="selected" data-tag="全部"><svg class="glyph" aria-hidden="true" viewBox="0 0 24 24"><path d="M3 3h7v7H3zM14 3h7v7h-7zM3 14h7v7H3zM14 14h7v7h-7z"/></svg>全部目的地</button><button data-tag="境外"><svg class="glyph" aria-hidden="true" viewBox="0 0 24 24"><circle cx="12" cy="12" r="10"/><ellipse cx="12" cy="12" rx="4" ry="10"/><path d="M2 12h20"/></svg>境外</button><button data-tag="海边"><svg class="glyph" aria-hidden="true" viewBox="0 0 24 24"><path d="M2 14q2 2 5 0t5 0 5 0 5 0M2 19q2 2 5 0t5 0 5 0 5 0M6 10a6 6 0 1 1 12 0"/></svg>海边</button><button data-tag="美食"><svg class="glyph" aria-hidden="true" viewBox="0 0 24 24"><path d="M3 3v6q3 4 6 0V3M6 3v18M19 21V3q-6 2-5 11h5"/></svg>美食</button><button data-tag="山野"><svg class="glyph" aria-hidden="true" viewBox="0 0 24 24"><path d="M1 20 10 4l9 16zM6 12l3 1 2-2 4 2M14 10l3-4 6 14h-4"/></svg>山野</button><button data-tag="城市"><svg class="glyph" aria-hidden="true" viewBox="0 0 24 24"><path d="M2 21h20M4 21V8h6v13m0-16 9-2v18M14 8h1m-1 4h1m-1 4h1"/></svg>城市漫游</button>
+    </div>
+    <div id="country-bar" hidden>
+      <select id="country" aria-label="境外国家"><option value="">热门目的地</option></select>
+      <span>选国家查看全部机场，或搜城市、机场代码</span>
     </div>
     <div id="cards" class="cards" aria-live="polite"></div>
     <div id="empty" class="empty" hidden><h3>这次还没有合适的方案</h3><p>试试增加预算或放宽时间。</p><button id="reset" class="outline">重置筛选</button></div>
@@ -105,7 +119,7 @@
 
   </main>
   <footer>
-    <a class="brand" href="./"><span class="brand-mark" aria-hidden="true">↗</span><span>周末出逃计划</span></a>
+    <a class="brand" href="./"><svg class="brand-mark" aria-hidden="true" viewBox="0 0 44 40"><circle cx="30" cy="10" r="8" fill="#ffcf50"/><path d="M3 30 16 7l12 21 6-10 7 12M4 36q9-5 19-1t17-1" fill="none" stroke="currentColor" stroke-linejoin="round" stroke-linecap="round" stroke-width="4"/></svg><span>周末出逃计划</span></a>
     <a class="city-photo-credit" href="images/credits.html">照片来源与许可</a>
   </footer>
   <dialog id="trip-dialog">

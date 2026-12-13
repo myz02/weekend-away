@@ -4,6 +4,12 @@
 
 | 文件 | 画面 | 摄影者 | 来源 | 许可 |
 | --- | --- | --- | --- | --- |
+| jeju.webp | 济州岛 · 城山日出峰 | Korea.net / Korean Culture and Information Service | [Commons 原图](https://commons.wikimedia.org/wiki/File:Seongsan_Ilchulbong_from_the_air.jpg) | [CC BY-SA 2.0](https://creativecommons.org/licenses/by-sa/2.0/) |
+| seoul.webp | 首尔 · 景福宫勤政殿 | Basile Morin | [Commons 原图](https://commons.wikimedia.org/wiki/File:Front_view_of_the_Imperial_Throne_Hall_Geunjeongjeon_at_Gyeongbokgung_Palace_with_blue_sky_in_Seoul.jpg) | [CC BY-SA 4.0](https://creativecommons.org/licenses/by-sa/4.0/) |
+| cheongju.webp | 清州 · 上党山城 | Hutch1225 | [Commons 原图](https://commons.wikimedia.org/wiki/File:Cheongju_Sangdangsangseong.jpg) | [Public domain](https://commons.wikimedia.org/wiki/Commons:Public_domain) |
+| tokyo.webp | 东京 · 晴空塔暮色 | Ed Stuurman | [Commons 原图](https://commons.wikimedia.org/wiki/File:Tokyo_Skytree_with_Iki_Blue_Lighting_at_Metropolitan_Twilight_-_Ed_Stuurman.jpg) | [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/) |
+| osaka.webp | 大阪 · 大阪城天守阁 | Midori | [Commons 原图](https://commons.wikimedia.org/wiki/File:Osaka_Castle_Nishinomaru_Garden_April_2005.JPG) | [Public domain](https://commons.wikimedia.org/wiki/Commons:Public_domain) |
+| kota-kinabalu.webp | 亚庇 · 丹绒亚路海滩日落 | Cerevisae | [Commons 原图](https://commons.wikimedia.org/wiki/File:Tanjung_Aru_beach_sunset_view.jpg) | [CC BY-SA 4.0](https://creativecommons.org/licenses/by-sa/4.0/) |
 | xiamen.webp | 厦门 · 厦门双子塔 | Jay Huang | [Commons 原图](https://commons.wikimedia.org/wiki/File:Xiamen_night_cityscape_2018_-_Flickr_-_Jaykhuang.jpg) | [CC BY 2.0](https://creativecommons.org/licenses/by/2.0/) |
 | chengdu.webp | 成都 · 大熊猫繁育基地 | Hyjk2000 | [Commons 原图](https://commons.wikimedia.org/wiki/File:Chengdu_pandas_eating.jpg) | [CC BY-SA 3.0](https://creativecommons.org/licenses/by-sa/3.0/) |
 | guilin.webp | 桂林 · 兴坪漓江 | Carlos Adampol Galindo | [Commons 原图](https://commons.wikimedia.org/wiki/File:Xingping_Guilin_%2817219054710%29.jpg) | [CC BY-SA 2.0](https://creativecommons.org/licenses/by-sa/2.0/) |

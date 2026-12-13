@@ -19,7 +19,9 @@ export function openTemporaryFares(store, fetchLeg, now, scope = 'temporary') {
     if (!pending.has(key)) {
       const request = (async () => {
         const result = await fetchLeg(from, to, date, filter);
-        const expiresAt = nextShanghaiNoon(now());
+        const expiresAt = result.international || result.platform === 'Kiwi.com'
+          ? new Date((result.international ? Math.min(now().getTime(), Date.parse(result.collectedAt) || Infinity) : now().getTime()) + 15 * 60000).toISOString()
+          : nextShanghaiNoon(now());
         const temporary = {...result, temporaryExpiresAt: expiresAt};
         store.saveLeg(leg, temporary, expiresAt);
         return temporary;

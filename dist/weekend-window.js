@@ -9,6 +9,8 @@ const airportTransfers = {
   LJG: 55, ZUH: 75, NKG: 65, FOC: 75, YTY: 65,
   ENH: 30, KHG: 35, DNH: 30,
   DIG: 30, HSN: 45, WUH: 65, CZX: 55, WUX: 45,
+  CJU: 30, ICN: 75, GMP: 50, CJJ: 45, HND: 45, NRT: 85,
+  KIX: 65, ITM: 50, UKB: 75, BKI: 35,
 };
 const stationTransfers = {
   厦门北: 55, 厦门: 20, 杭州西: 55, 青岛北: 45, 苏州北: 45,
@@ -23,7 +25,7 @@ function transfer(leg, stationSide, mode) {
   return airportTransfers[code] ?? 60;
 }
 
-// Times are local to mainland China. UTC arithmetic here keeps dates independent of the device timezone.
+// Arrival in town and departure for the return leg both use the destination's local time.
 export function weekendWindow(plan, mode) {
   const {outbound, inbound} = plan;
   if (![outbound.arrivalTime, inbound.departureTime].every(time => timePattern.test(time))) return null;
@@ -34,8 +36,8 @@ export function weekendWindow(plan, mode) {
 
   const arrivalTransfer = transfer(outbound, 'arrival', mode);
   const returnTransfer = transfer(inbound, 'departure', mode);
-  const exitBuffer = mode === 'rail' ? 15 : 35;
-  const departureBuffer = mode === 'rail' ? 45 : 120;
+  const exitBuffer = mode === 'rail' ? 15 : outbound.international ? 60 : 35;
+  const departureBuffer = mode === 'rail' ? 45 : inbound.international ? 180 : 120;
   const arrivalInTown = (1 - daysBeforeSunday + Number(Boolean(outbound.nextDay))) * dayMinutes
     + minutes(outbound.arrivalTime) + exitBuffer + arrivalTransfer;
   const leaveForReturn = dayMinutes + minutes(inbound.departureTime) - returnTransfer - departureBuffer;
@@ -93,4 +95,15 @@ export function keepWeekendOptions(sortedPlans, priceOptions, mode) {
     if (improves) longest = usable;
     return index < priceOptions || improves;
   });
+}
+
+// Allow a quarter hour of flexibility before charging more for a longer stay.
+export function recommendedPlan(plans, mode) {
+  const times = plans.map(plan => weekendWindow(plan,mode)?.usableMinutes ?? -1);
+  const threshold = Math.max(...times) - 15;
+  let first;
+  for (const [i,plan] of plans.entries()) {
+    if (times[i] >= threshold && (!first || plan.total < first.total)) first = plan;
+  }
+  return first;
 }
