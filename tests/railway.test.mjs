@@ -21,6 +21,20 @@ test('只采用有余票的直达动车二等座报价，排除无座、候补�
   assert.deepEqual(trains.map(x => [x.number,x.fare,x.nextDay]), [['G27',74.5,false],['D22',74.5,true]]);
 });
 
+test('调图后 T/K 仍须有可订二等座和有效坐票价', () => {
+  const rows = [
+    row({number:'T7032', price:'O003500021M005600021O003503000'}),
+    row({number:'K2206', price:'M006400021O004000021O004003066'}),
+    row({number:'K12', seats:'', price:'1001200021'}),
+    row({number:'T12', seats:'候补'}), row({number:'K13', seats:'无'}),
+    row({number:'K14', price:'O004003066'}), row({number:'T13', price:'M006400021'}),
+    row({number:'T14', price:'O000000021'}), row({number:'K15', book:'N'}),
+  ];
+  assert.deepEqual(parseRailLegs(rows, stations, '2026-12-27'), []);
+  assert.deepEqual(parseRailLegs(rows, stations, '2026-12-28').map(t => [t.number,t.fare]),
+    [['T7032',35], ['K2206',40]]);
+});
+
 test('高铁沿用往返预算和最早出发时间，返程不跨到周一', () => {
   const train = (number, departureTime, fare, nextDay=false) => ({number,departureTime,fare,nextDay,
     depStationCode: number === 'G1' || number === 'G2' ? 'SZQ' : 'GZQ',

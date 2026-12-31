@@ -30,12 +30,14 @@ export function parseStations(text) {
 }
 
 export function parseRailLegs(rows, stations, date) {
+  // The 2026-12-28 timetable added T/K high-speed services alongside legacy trains.
+  const trainNumber = date >= '2026-12-28' ? /^[GDCTK]\d{1,5}$/ : /^[GDC]\d{1,5}$/;
   const trains = [];
   for (const row of rows) {
     if (typeof row !== 'string') continue;
     const p = row.split('|');
     const [number, departureTime, arrivalTime, duration] = [p[3],p[8],p[9],p[10]];
-    if (!/^[GDC]\d{1,5}$/.test(number ?? '') || !time.test(departureTime) || !time.test(arrivalTime) ||
+    if (!trainNumber.test(number ?? '') || !time.test(departureTime) || !time.test(arrivalTime) ||
         !/^\d{2}:[0-5]\d$/.test(duration) || p[11] !== 'Y' || !/^(有|[1-9]\d*)$/.test(p[30] ?? '')) continue;
     // 12306 uses 10 characters per price: seat code, price in tenths, inventory flags.
     // The 3 flag is for standing tickets, which are not a second-class seat.
